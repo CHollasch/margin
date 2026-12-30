@@ -37,7 +37,7 @@ jobs:
       - run: npm run build:window
       - name: Test the real window
         shell: bash
-        env: { SHOTS: "${{ github.workspace }}/target/shots" }
+        env: { SHOTS: "${{ github.workspace }}/target/shots", DRIVEN: 1 }
         run: |
           mkdir -p "$SHOTS"
           if [ "$RUNNER_OS" = Linux ]; then

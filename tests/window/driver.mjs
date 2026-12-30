@@ -1,12 +1,14 @@
 // Drives the real app, in its own instance and data folder. On Windows this goes through WebView2's
 // debugging port, with real mouse and key events. WebKit has no such port, so on other systems the
-// app is built with `--features drive` and events are made inside the page (see drive.rs).
+// app is built with `--features drive` and events are made inside the page (see drive.rs). So it is
+// on Windows with `DRIVEN=1`, for CI, where the port doesn't open.
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 export const windows = process.platform === 'win32', mac = process.platform === 'darwin';
+const debuggable = windows && !process.env.DRIVEN;
 // A socket's path must be short, and the Mac's own temporary folder is not.
 const temp = windows ? tmpdir() : realpathSync('/tmp');
 
@@ -22,6 +24,16 @@ export async function until(what, check, limit = 4000) {
   }
 }
 
+function screenshot(path) {
+  if (mac) execFileSync('screencapture', ['-x', path]);
+  else if (!windows) execFileSync('import', ['-window', 'root', path]);
+  else {
+    execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+      $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds; $i = New-Object Drawing.Bitmap $b.Width, $b.Height
+      [Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size); $i.Save('${path.replaceAll("'", "''")}')`]);
+  }
+}
+
 export class App {
   constructor(exe, port) {
     this.exe = exe;
@@ -31,8 +43,7 @@ export class App {
       ...process.env,
       MARGIN_INSTANCE: `test-${port}`,
       MARGIN_DATA: this.data,
-      ...(!windows && { MARGIN_DRIVE: `${port}` }),
-      WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+      ...(debuggable ? { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` } : { MARGIN_DRIVE: `${port}` }),
     };
   }
 
@@ -41,7 +52,7 @@ export class App {
   }
 
   async targets() {
-    if (!windows) {
+    if (!debuggable) {
       try { return await (await fetch(`http://127.0.0.1:${this.port}/`)).json(); } catch { return []; }
     }
     try {
@@ -55,9 +66,10 @@ export class App {
     this.run(file);
     // The very first start on a new computer can take many seconds, while the web engine sets itself up.
     const name = file.split(/[\\/]/).pop();
-    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name && (windows || t.shown)), this.opened ? 6000 : 45000);
+    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name && (debuggable || t.shown)), this.opened ? 6000 : 45000)
+      .catch((e) => { if (process.env.SHOTS) screenshot(join(process.env.SHOTS, 'no-window.png')); throw e; });
     this.opened = true;
-    return windows ? Page.connect(target.webSocketDebuggerUrl) : DrivenPage.connect(`http://127.0.0.1:${this.port}/${target.id}`);
+    return debuggable ? Page.connect(target.webSocketDebuggerUrl) : DrivenPage.connect(`http://127.0.0.1:${this.port}/${target.id}`);
   }
 
   quit() {
@@ -245,6 +257,6 @@ class DrivenPage extends Page {
   /** The whole screen, because WebKit can't take a picture of its page. */
   async shot(path) {
     await sleep(300);
-    execFileSync(...(mac ? ['screencapture', ['-x', path]] : ['import', ['-window', 'root', path]]));
+    screenshot(path);
   }
 }
