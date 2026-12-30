@@ -1,0 +1,5 @@
+# Built into the program and compared in tests, so the same on every system.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.woff2 binary
