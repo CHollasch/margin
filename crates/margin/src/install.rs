@@ -1,6 +1,7 @@
 //! Per-user install: copies the program, tells Windows it opens markdown, starts it at login.
 
 use crate::instance::{self, Message};
+use std::ffi::OsStr;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -13,6 +14,8 @@ use winreg::RegKey;
 
 const TYPE: &str = "Margin.md";
 const EXTENSIONS: [&str; 2] = [".md", ".markdown"];
+const SKILL: &str = include_str!("../skill/SKILL.md");
+const SKILL_FOLDER: &str = r"skills\margin";
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 
 pub fn report(result: io::Result<()>) {
@@ -47,18 +50,49 @@ pub fn install() -> io::Result<()> {
     register(&RegKey::predef(HKEY_CURRENT_USER), &exe)?;
     create_shortcut(&exe, &shortcut()?).map_err(|e| io::Error::other(e.message()))?;
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    // Detached from our output, or a script that runs the installer would wait for Margin to quit.
-    std::process::Command::new(&exe)
-        .arg("--background")
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+    if let Some(config) = claude_config() {
+        add_skill(&config)?;
+    }
+    start_detached(&exe, "--background".as_ref())?;
     if std::env::args().all(|a| a != "--quiet") {
         // Windows only lets the user choose a default app, so take them to the right page.
         open::that_detached("ms-settings:defaultapps?registeredAppUser=Margin")?;
     }
     Ok(())
+}
+
+/// Detached from our output, or a script that runs this would wait for Margin to quit.
+pub fn start_detached(exe: &Path, arg: &OsStr) -> io::Result<()> {
+    std::process::Command::new(exe)
+        .arg(arg)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+/// Claude Code's settings folder, if Claude Code is on this PC.
+fn claude_config() -> Option<PathBuf> {
+    let folder = match std::env::var_os("CLAUDE_CONFIG_DIR") {
+        Some(folder) => PathBuf::from(folder),
+        None => known("USERPROFILE").ok()?.join(".claude"),
+    };
+    folder.is_dir().then_some(folder)
+}
+
+/// Teaches every Claude Code session to open documents here and act on comments.
+fn add_skill(config: &Path) -> io::Result<()> {
+    let folder = config.join(SKILL_FOLDER);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::write(folder.join("SKILL.md"), SKILL)
+}
+
+fn remove_skill(config: &Path) {
+    let folder = config.join(SKILL_FOLDER);
+    let _ = std::fs::remove_file(folder.join("SKILL.md"));
+    // Only goes if nothing else was put there.
+    let _ = std::fs::remove_dir(folder);
 }
 
 pub fn uninstall() -> io::Result<()> {
@@ -67,6 +101,9 @@ pub fn uninstall() -> io::Result<()> {
     }
     unregister(&RegKey::predef(HKEY_CURRENT_USER));
     let _ = std::fs::remove_file(shortcut()?);
+    if let Some(config) = claude_config() {
+        remove_skill(&config);
+    }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
     let exe = folder()?.join("margin.exe");
     if std::env::current_exe()? != exe {
@@ -138,6 +175,22 @@ fn create_shortcut(exe: &Path, at: &Path) -> windows::core::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_is_added_and_removed_without_touching_others() {
+        let config = std::env::temp_dir().join(format!("margin-skill-{}", std::process::id()));
+        let other = config.join(r"skills\other");
+        std::fs::create_dir_all(&other).unwrap();
+        add_skill(&config).unwrap();
+        add_skill(&config).unwrap();
+        let written = std::fs::read_to_string(config.join(r"skills\margin\SKILL.md")).unwrap();
+        remove_skill(&config);
+        let left = (config.join(r"skills\margin").exists(), other.exists());
+        std::fs::remove_dir_all(&config).unwrap();
+
+        assert!(written.starts_with("---\nname: margin\n"), "Claude Code needs the header first");
+        assert_eq!(left, (false, true));
+    }
 
     #[test]
     fn unregister_leaves_other_apps_alone() {

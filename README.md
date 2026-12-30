@@ -26,6 +26,14 @@ This copies the program to `%LOCALAPPDATA%\Programs\Margin`, starts it at login,
 Windows page where you make it the default for `.md`. `margin uninstall` undoes it, apart from
 settings and cached data in `%APPDATA%\Margin` and `%LOCALAPPDATA%\Margin`.
 
+## Claude Code
+
+Installing also adds a skill, `~/.claude/skills/margin`, that every Claude Code session on this PC loads. It
+tells Claude to open documents you should read in Margin, and to check for your comments, act on them, reply
+and mark them resolved. Edit it in `crates/margin/skill/SKILL.md`, then build and install again.
+
+`margin show <file>` opens a file and returns at once, for use from scripts.
+
 ## The comments file
 
     ## c1 · open · lines 42-44 · "Rollout"
