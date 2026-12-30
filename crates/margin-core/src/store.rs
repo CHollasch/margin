@@ -4,6 +4,7 @@
 
 use crate::anchor::{describe, locate, Anchor};
 use crate::comments::{parse, trim_blank_lines, Comment, CommentFile, Status};
+use crate::edit::{follow, splice};
 use std::ffi::OsString;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -73,6 +74,30 @@ impl Store {
             let i = file.comments.iter().position(|c| c.id == id).ok_or_else(no_such_comment)?;
             Ok(file.comments.remove(i))
         })
+    }
+
+    /// Keeps comments on their passages through an edit made here. Because the exact change is
+    /// known, a passage can be reworded completely, a letter at a time, without losing its comment.
+    pub fn follow(&self, old: &str, new: &str) -> io::Result<()> {
+        let change = splice(old, new);
+        let mut file = self.load()?;
+        let mut changed = false;
+        for c in &mut file.comments {
+            let (Anchor::Found(range) | Anchor::Changed(range)) = locate(old, c) else { continue };
+            let Some(now) = follow(range.clone(), &change) else { continue };
+            // Written only when it would otherwise be harder to find next time.
+            if new[now.clone()] == old[range] && locate(new, c) == Anchor::Found(now.clone()) {
+                continue;
+            }
+            if let Some(moved) = Comment::on(new, now) {
+                (c.quote, c.lines, c.section) = (moved.quote, moved.lines, moved.section);
+                c.meta.before = moved.meta.before;
+                c.meta.after = moved.meta.after;
+                c.meta.start = moved.meta.start;
+                changed = true;
+            }
+        }
+        if changed { self.write(&file.to_text(&self.name)) } else { Ok(()) }
     }
 
     fn with(&self, source: &str, id: u32, f: impl FnOnce(&mut Comment)) -> io::Result<()> {
@@ -174,6 +199,36 @@ mod tests {
         add(&store, "second thing");
         store.edit(&format!("New intro.\n\n{DOC}"), 1, "still why?").unwrap();
         assert_eq!(store.load().unwrap().comments[0].lines, (7, 7));
+    }
+
+    #[test]
+    fn comments_stay_through_a_complete_rewording() {
+        let (_dir, store) = setup();
+        add(&store, "first thing");
+        add(&store, "second thing");
+        let mut text = DOC.to_string();
+        // Typed a letter at a time, then the old words deleted the same way.
+        let at = DOC.find("irst thing").unwrap();
+        for (i, letter) in "oundations".char_indices() {
+            let mut next = text.clone();
+            next.insert(at + i, letter);
+            store.follow(&text, &next).unwrap();
+            text = next;
+        }
+        for _ in 0.."irst thing".len() {
+            let mut next = text.clone();
+            next.remove(at + "oundations".len());
+            store.follow(&text, &next).unwrap();
+            text = next;
+        }
+        assert!(text.contains("We do the foundations."), "{text}");
+        let file = store.load().unwrap();
+        assert_eq!(file.comments[0].quote, "foundations");
+        assert_eq!((file.comments[0].body.as_str(), file.comments[1].quote.as_str()), ("why?", "second thing"));
+        assert!(matches!(locate(&text, &file.comments[0]), Anchor::Found(_)));
+
+        store.follow(&text, &text.replace("foundations", "")).unwrap();
+        assert_eq!(store.load().unwrap().comments[0].quote, "foundations", "kept when its passage is deleted");
     }
 
     #[test]

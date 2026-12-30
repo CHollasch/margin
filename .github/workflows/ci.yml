@@ -1,0 +1,68 @@
+name: Build and test
+on:
+  push:
+    branches: [main, "ci/**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Ubuntu available, because a build runs on that version and later.
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev xvfb openbox imagemagick dbus-x11 desktop-file-utils xdg-utils fonts-noto-color-emoji
+      - run: rustup toolchain install stable --profile minimal --component clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --features margin/drive -- -D warnings
+      - run: cargo test --workspace
+      - run: npm test
+      - run: npm run build:window
+      - name: Test the real window
+        shell: bash
+        env: { SHOTS: "${{ github.workspace }}/target/shots" }
+        run: |
+          mkdir -p "$SHOTS"
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -s "-screen 0 1400x1000x24" dbus-run-session bash -c 'openbox & npm run test:window'
+          else
+            npm run test:window
+          fi
+      - name: Build the installer
+        shell: bash
+        run: |
+          case $RUNNER_OS in
+            Linux) packaging/linux/build.sh ;;
+            macOS) packaging/macos/build.sh ;;
+            Windows) cargo build --release -p margin ;;
+          esac
+      - name: Install it and open a file
+        shell: bash
+        run: tests/install/check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "screenshots-${{ runner.os }}", path: target/shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: margin-${{ runner.os }}
+          path: |
+            target/*.dmg
+            target/packages/*
+            target/release/margin.exe

@@ -78,7 +78,9 @@ mod tests {
     #[test]
     fn each_kind_of_save_is_reported_once() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("plan.md");
+        // macOS reports real paths, and its temporary folder is behind a link.
+        let folder = if cfg!(unix) { dir.path().canonicalize().unwrap() } else { dir.path().to_path_buf() };
+        let file = folder.join("plan.md");
         std::fs::write(&file, "one").unwrap();
         let (tx, rx) = mpsc::channel();
         let mut watcher = Watcher::new(move |p| tx.send(p).unwrap());

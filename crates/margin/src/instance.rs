@@ -1,18 +1,16 @@
 //! One running Margin per user. Later launches hand their request to the first and exit.
 
-use std::fs::{File, OpenOptions};
+#[cfg(windows)]
+#[path = "instance/pipe.rs"]
+mod transport;
+#[cfg(unix)]
+#[path = "instance/socket.rs"]
+mod transport;
+
 use std::io::{self, Read, Write};
-use std::os::windows::io::{AsRawHandle, FromRawHandle};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use windows::core::HSTRING;
-use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE};
-use windows::Win32::Storage::FileSystem::{FILE_FLAGS_AND_ATTRIBUTES, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
-use windows::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeServerProcessId, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
-};
-use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+pub use transport::Server;
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const MAX_MESSAGE: usize = 1 << 17;
@@ -54,134 +52,57 @@ pub enum Claim {
 }
 
 /// `MARGIN_INSTANCE` keeps development copies apart from the installed one.
-fn pipe_name() -> String {
-    let user = std::env::var("USERNAME").unwrap_or_default();
-    let suffix = std::env::var("MARGIN_INSTANCE").map(|s| format!("-{s}")).unwrap_or_default();
-    format!(r"\\.\pipe\margin-{user}{suffix}")
+fn name() -> io::Result<String> {
+    transport::name(&std::env::var("MARGIN_INSTANCE").map(|s| format!("-{s}")).unwrap_or_default())
 }
 
-pub fn claim(message: &Message) -> Claim {
-    claim_named(&pipe_name(), message)
+pub fn claim(message: &Message) -> io::Result<Claim> {
+    claim_named(&name()?, message)
 }
 
 /// Sends to a running copy. False if there is none.
 pub fn send(message: &Message) -> bool {
-    try_send(&pipe_name(), message).is_ok()
+    name().and_then(|n| try_send(&n, message)).is_ok()
 }
 
-fn claim_named(name: &str, message: &Message) -> Claim {
+fn claim_named(name: &str, message: &Message) -> io::Result<Claim> {
     let deadline = Instant::now() + PATIENCE;
     loop {
         if try_send(name, message).is_ok() {
-            return Claim::Sent;
+            return Ok(Claim::Sent);
         }
-        if let Ok(first) = create_pipe(name, true) {
-            return Claim::Primary(Server { name: name.to_string(), pipe: first });
-        }
-        // Someone else became primary between the two attempts, or it is busy.
+        // This fails if someone else became primary between the two attempts, or it is busy.
+        let error = match Server::first(name) {
+            Ok(server) => return Ok(Claim::Primary(server)),
+            Err(e) => e,
+        };
         if Instant::now() > deadline {
             // It exists but does not answer. A working second copy beats doing nothing.
-            if let Ok(pipe) = create_pipe(name, false) {
-                return Claim::Primary(Server { name: name.to_string(), pipe });
-            }
-            return Claim::Sent;
+            return Server::another(name).map(Claim::Primary).map_err(|_| error);
         }
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
 fn try_send(name: &str, message: &Message) -> io::Result<()> {
-    let deadline = Instant::now() + PATIENCE;
-    let mut pipe = loop {
-        match OpenOptions::new().read(true).write(true).open(name) {
-            Ok(pipe) => break pipe,
-            Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY.0 as i32) && Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(e) => return Err(e),
-        }
-    };
-    // This process was started by the user's click, so it may pass on the right to come to the front.
-    let mut pid = 0;
-    unsafe {
-        if GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut pid).is_ok() {
-            let _ = AllowSetForegroundWindow(pid);
-        }
-    }
+    let mut stream = transport::connect(name)?;
     let text = message.encode();
-    pipe.write_all(&(text.len() as u32).to_le_bytes())?;
-    pipe.write_all(text.as_bytes())?;
-    pipe.read_exact(&mut [0])
+    stream.write_all(&(text.len() as u32).to_le_bytes())?;
+    stream.write_all(text.as_bytes())?;
+    stream.read_exact(&mut [0])
 }
 
-fn create_pipe(name: &str, first: bool) -> io::Result<File> {
-    let first = if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { FILE_FLAGS_AND_ATTRIBUTES(0) };
-    // The default security lets only this user (and administrators) write to the pipe.
-    let handle = unsafe {
-        CreateNamedPipeW(
-            &HSTRING::from(name),
-            PIPE_ACCESS_DUPLEX | first,
-            PIPE_TYPE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-            PIPE_UNLIMITED_INSTANCES,
-            4096,
-            4096,
-            0,
-            None,
-        )
-    };
-    if handle.is_invalid() {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(unsafe { File::from_raw_handle(handle.0) })
-}
-
-pub struct Server {
-    name: String,
-    pipe: File,
-}
-
-impl Server {
-    /// Delivers each message to `handle` on a background thread.
-    pub fn listen(self, handle: impl Fn(Message) + Send + Clone + 'static) {
-        std::thread::spawn(move || {
-            let mut pipe = self.pipe;
-            loop {
-                let connected = unsafe { ConnectNamedPipe(HANDLE(pipe.as_raw_handle()), None) };
-                let ok = connected.is_ok()
-                    || io::Error::last_os_error().raw_os_error() == Some(ERROR_PIPE_CONNECTED.0 as i32);
-                // Have the next one ready before serving this one, so the name never disappears.
-                let next = loop {
-                    match create_pipe(&self.name, false) {
-                        Ok(next) => break next,
-                        Err(_) => std::thread::sleep(Duration::from_millis(50)),
-                    }
-                };
-                let client = std::mem::replace(&mut pipe, next);
-                if ok {
-                    let handle = handle.clone();
-                    std::thread::spawn(move || {
-                        if let Ok(message) = receive(client) {
-                            handle(message);
-                        }
-                    });
-                }
-            }
-        });
-    }
-}
-
-fn receive(mut pipe: File) -> io::Result<Message> {
+fn receive(stream: &mut (impl Read + Write)) -> io::Result<Message> {
     let mut length = [0; 4];
-    pipe.read_exact(&mut length)?;
+    stream.read_exact(&mut length)?;
     let length = u32::from_le_bytes(length) as usize;
     if length > MAX_MESSAGE {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut text = vec![0; length];
-    pipe.read_exact(&mut text)?;
+    stream.read_exact(&mut text)?;
     let message = std::str::from_utf8(&text).ok().and_then(Message::decode);
-    pipe.write_all(&[1])?;
-    let _ = pipe.sync_all();
+    stream.write_all(&[1])?;
     message.ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
@@ -192,14 +113,24 @@ mod tests {
 
     #[test]
     fn many_launches_make_one_primary_and_lose_nothing() {
+        #[cfg(windows)]
         let name = format!(r"\\.\pipe\margin-test-{}", std::process::id());
+        #[cfg(unix)]
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        let name = {
+            let path = dir.path().join("s").display().to_string();
+            // Left behind by a copy that was killed.
+            drop(std::os::unix::net::UnixListener::bind(&path).unwrap());
+            path
+        };
         let (tx, rx) = mpsc::channel();
         let launches: Vec<_> = (0..12)
             .map(|i| {
                 let (name, tx) = (name.clone(), tx.clone());
                 std::thread::spawn(move || {
                     let message = Message::Open(format!(r"C:\Mes notés {i}\漢字 plan.md").into());
-                    match claim_named(&name, &message) {
+                    match claim_named(&name, &message).unwrap() {
                         Claim::Primary(server) => {
                             server.listen(move |m| tx.send(m).unwrap());
                             Some(message)

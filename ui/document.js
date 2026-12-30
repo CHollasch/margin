@@ -43,7 +43,7 @@ export function selectionToSource(article, range) {
   return start === null ? null : { start, end };
 }
 
-function unmark(article) {
+export function clearMarks(article) {
   for (const mark of article.querySelectorAll('mark[data-c]')) {
     const parent = mark.parentNode;
     mark.replaceWith(...mark.childNodes);
@@ -114,7 +114,7 @@ export function codeParts(text, line) {
 
 /** Highlights the passage of every comment that has one. */
 export function paintMarks(article, comments) {
-  unmark(article);
+  clearMarks(article);
   const placed = comments.filter((c) => c.state !== 'lost');
   if (!placed.length) return;
   const spans = [...article.querySelectorAll('span[data-s]')].map((span) => ({ span, ...runOf(span) }));
@@ -122,7 +122,10 @@ export function paintMarks(article, comments) {
     const marks = [], line = { fresh: false };
     for (const run of spans) {
       const part = sourceToRun(run, c.start, c.end);
-      if (part) marks.push(...wrap(run.span, part.from, part.to, c.id, run.span.closest('pre') && line));
+      if (!part) continue;
+      // Each line of source being edited is its own element, with no line ending in it.
+      if (run.span.matches('.ink > div > :first-child')) line.fresh = part.from === 0;
+      marks.push(...wrap(run.span, part.from, part.to, c.id, run.span.closest('pre, .ink') && line));
     }
     marks[0]?.classList.add('first');
     marks.at(-1)?.classList.add('last');

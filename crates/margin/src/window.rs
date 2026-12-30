@@ -2,25 +2,23 @@
 
 use crate::app::UserEvent;
 use crate::messages::{AppEvent, UiRequest};
-use crate::protocol::{self, Folder};
+use crate::platform;
+use crate::protocol::{self, Folders};
 use crate::settings::Settings;
-use std::path::PathBuf;
+use std::path::Path;
 use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
-use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
-use tao::window::{Icon, ResizeDirection, Theme, Window, WindowBuilder};
-use windows::Win32::Foundation::HWND;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
-use webview2_com::ProcessFailedEventHandler;
-use wry::{
-    DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows,
-};
+use tao::window::{ResizeDirection, Theme, Window, WindowBuilder};
+use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
+
+pub const MARKDOWN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
 
 pub struct View {
     // Dropped before the window it lives in.
     webview: WebView,
     pub window: Window,
-    pub folder: Folder,
+    page: String,
+    folders: Folders,
     /// The page has loaded.
     pub ready: bool,
     pub shown: bool,
@@ -41,27 +39,28 @@ impl View {
         target: &EventLoopWindowTarget<UserEvent>,
         proxy: &EventLoopProxy<UserEvent>,
         context: &mut WebContext,
+        folders: &Folders,
         settings: &Settings,
         theme: Theme,
     ) -> Result<Self, String> {
-        let window = WindowBuilder::new()
+        let window = platform::frame(WindowBuilder::new())
             .with_title("Margin")
             .with_visible(false)
-            .with_decorations(false)
-            .with_undecorated_shadow(true)
             .with_inner_size(LogicalSize::new(settings.width, settings.height))
             .with_min_inner_size(LogicalSize::new(420.0, 300.0))
             .with_background_color(paper(theme))
-            .with_window_icon(Icon::from_resource(1, None).ok())
             .build(target)
             .map_err(|e| e.to_string())?;
 
-        let folder = Folder::default();
-        let served = folder.clone();
+        let page = id.to_string();
         let (messages, drops) = (proxy.clone(), proxy.clone());
-        let webview = WebViewBuilder::new_with_web_context(context)
-            .with_https_scheme(true)
-            .with_custom_protocol("margin".into(), move |_, request| protocol::respond(&request, &served))
+        let mut builder = WebViewBuilder::new_with_web_context(context).with_id(&page);
+        // On Linux the first window's handler serves them all, and a second is an error.
+        if id == 1 || !cfg!(target_os = "linux") {
+            let served = folders.clone();
+            builder = builder.with_custom_protocol("margin".into(), move |page, request| protocol::respond(page, &request, &served));
+        }
+        let builder = builder
             .with_url(format!("{}?{}", protocol::HOME, theme_name(theme)))
             .with_background_color(paper(theme))
             .with_hotkeys_zoom(true)
@@ -79,18 +78,15 @@ impl View {
                     paths.into_iter().filter(|p| is_markdown(p)).for_each(|p| drop(drops.send_event(UserEvent::Open(p))));
                 }
                 true
-            })
-            .build(&window)
-            .map_err(|e| e.to_string())?;
+            });
         let crashes = proxy.clone();
-        let handler = ProcessFailedEventHandler::create(Box::new(move |_, _| {
-            let _ = crashes.send_event(UserEvent::Crashed(id));
-            Ok(())
-        }));
-        let mut token = 0;
-        // If this cannot be attached, the overdue check in app.rs still catches a dead page.
-        let _ = unsafe { webview.webview().add_ProcessFailed(&handler, &mut token) };
-        Ok(Self { webview, window, folder, ready: false, shown: false })
+        let webview = platform::attach(builder, &window, move || drop(crashes.send_event(UserEvent::Crashed(id)))).map_err(|e| e.to_string())?;
+        Ok(Self { webview, window, page, folders: folders.clone(), ready: false, shown: false })
+    }
+
+    /// Where the document's pictures are.
+    pub fn set_folder(&self, folder: &Path) {
+        self.folders.lock().unwrap().insert(self.page.clone(), folder.to_path_buf());
     }
 
     pub fn send(&self, event: &AppEvent) {
@@ -116,7 +112,9 @@ impl View {
         self.window.set_inner_size(LogicalSize::new(settings.width, settings.height));
         let Some((mut x, mut y)) = settings.position else {
             if let Some(monitor) = self.window.primary_monitor() {
-                let (screen, size) = (monitor.size(), self.window.outer_size());
+                let screen = monitor.size();
+                // Not asked of the window, which on Linux has yet to take the size it was just given.
+                let size = LogicalSize::new(settings.width, settings.height).to_physical::<u32>(monitor.scale_factor());
                 let step = 32 * taken.len() as i32;
                 let centre = |a: u32, b: u32| (a as i32 - b as i32).max(0) / 2 + step;
                 let origin = monitor.position();
@@ -146,20 +144,8 @@ impl View {
 
     pub fn show(&mut self) {
         self.shown = true;
-        // Windows would spend a quarter of a second fading the window in.
-        self.animate(false);
-        self.window.set_visible(true);
+        platform::show(&self.window);
         self.focus();
-        self.animate(true);
-    }
-
-    fn animate(&self, on: bool) {
-        let off = windows::core::BOOL::from(!on);
-        unsafe {
-            let hwnd = HWND(self.window.hwnd() as *mut _);
-            let size = std::mem::size_of_val(&off) as u32;
-            let _ = DwmSetWindowAttribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, (&raw const off).cast(), size);
-        }
     }
 
     pub fn focus(&self) {
@@ -170,9 +156,24 @@ impl View {
         let _ = self.webview.focus();
     }
 
+    pub fn zoom(&self, factor: f64) {
+        let _ = self.webview.zoom(factor);
+    }
+
+    pub fn print(&self) {
+        let _ = self.webview.print();
+    }
+
+    /// Runs code in the page and passes on its result, for tests.
+    #[cfg(feature = "drive")]
+    pub fn eval(&self, code: &str, done: impl Fn(String) + Send + 'static) {
+        let _ = self.webview.evaluate_script_with_callback(code, done);
+    }
+
     /// Handles everything except closing.
     pub fn act(&self, action: &str) {
         let direction = match action {
+            "drag" => return drop(self.window.drag_window()),
             "minimize" => return self.window.set_minimized(true),
             "maximize" => return self.window.set_maximized(!self.window.is_maximized()),
             "resize-n" => ResizeDirection::North,
@@ -189,11 +190,12 @@ impl View {
     }
 }
 
-pub fn is_markdown(path: &std::path::Path) -> bool {
-    path.extension().is_some_and(|e| ["md", "markdown", "mdown", "mkd"].iter().any(|m| e.eq_ignore_ascii_case(m)))
+impl Drop for View {
+    fn drop(&mut self) {
+        self.folders.lock().unwrap().remove(&self.page);
+    }
 }
 
-pub fn web_data_folder() -> Option<PathBuf> {
-    let base = std::env::var_os("MARGIN_DATA").or_else(|| std::env::var_os("LOCALAPPDATA"))?;
-    Some(PathBuf::from(base).join("Margin").join("WebView2"))
+pub fn is_markdown(path: &Path) -> bool {
+    path.extension().is_some_and(|e| MARKDOWN.iter().any(|m| e.eq_ignore_ascii_case(m)))
 }

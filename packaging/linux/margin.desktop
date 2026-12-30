@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Margin
+GenericName=Markdown Viewer
+Comment=Read and comment on markdown
+Exec=margin %f
+Icon=margin
+Terminal=false
+StartupNotify=true
+StartupWMClass=margin
+Categories=Office;Viewer;
+MimeType=text/markdown;text/x-markdown;

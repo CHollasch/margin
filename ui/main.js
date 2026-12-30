@@ -1,5 +1,7 @@
 import { on, send } from './bridge.js';
+import * as editor from './editor.js';
 import * as notes from './notes.js';
+import { command, fillGaps } from './system.js';
 
 const $ = (id) => document.getElementById(id);
 const scroll = $('scroll'), article = $('article');
@@ -20,7 +22,7 @@ function keepPlace() {
 }
 
 on('document', (event) => {
-  const restore = keepPlace();
+  const restore = editor.leave() ?? keepPlace();
   $('name').textContent = event.name;
   $('folder').textContent = event.folder;
   document.title = event.name;
@@ -34,7 +36,7 @@ on('document', (event) => {
   void article.offsetHeight;
   send('painted');
 });
-on('comments', (event) => notes.setComments(event.comments));
+on('comments', (event) => notes.setComments(editor.placed(event.comments)));
 on('saved', (event) => notes.saved(event.id));
 on('theme', (event) => { document.documentElement.dataset.theme = event.theme; });
 on('windowState', (event) => document.body.classList.toggle('maximized', event.maximized));
@@ -57,19 +59,22 @@ article.addEventListener('click', (e) => {
 article.addEventListener('auxclick', (e) => { if (e.target.closest('a')) e.preventDefault(); });
 
 $('theme').onclick = () => send('toggleTheme');
-document.querySelectorAll('[data-window]').forEach((b) => { b.onclick = () => send('window', { action: b.dataset.window }); });
+document.querySelectorAll('[data-window]').forEach((b) => { b.onclick = () => (b.dataset.window === 'close' ? editor.close() : send('window', { action: b.dataset.window })); });
 document.querySelectorAll('[data-edge]').forEach((edge) => {
   edge.onmousedown = (e) => { if (e.button === 0) send('window', { action: `resize-${edge.dataset.edge}` }); };
 });
 document.addEventListener('keydown', (e) => {
-  if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+  if (!command(e) || e.altKey || e.shiftKey) return;
   if (e.key === 'o') send('pickFile');
-  else if (e.key === 'w') send('window', { action: 'close' });
+  else if (e.key === 'w') editor.close();
+  else if (e.key === 'e') editor.toggleEdit();
+  else if (e.key === 's') editor.saveNow();
   else return;
   e.preventDefault();
 });
 
 notes.listen();
+fillGaps();
 // Loading these now means the first document never shows in a stand-in font.
 await Promise.all(['400 16px Hanken', '400 16px Newsreader', '450 14px JetBrains'].map((f) => document.fonts.load(f)));
 send('ready');

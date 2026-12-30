@@ -2,6 +2,12 @@
 name = "margin"
 version.workspace = true
 edition.workspace = true
+description = "Fast markdown viewer with comments"
+repository = "https://github.com/CHollasch/margin"
+
+[features]
+# Lets tests look inside the page. Never part of a release.
+drive = []
 
 [dependencies]
 include_dir = "0.7.4"
@@ -9,18 +15,54 @@ margin-core = { version = "0.1.0", path = "../margin-core" }
 notify = "9.0.1"
 open = "5.4.5"
 percent-encoding = "2.3.2"
-rfd = "0.18.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tao = "0.38.0"
 time = { version = "0.3.55", features = ["formatting"] }
+wry = "0.58.2"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+rfd = "0.18.0"
+
+[target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Pipes", "Win32_System_IO", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Com"] }
 winreg = "0.56.0"
-wry = "0.58.2"
 
-[build-dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
+muda = "0.22.3"
+objc2-core-foundation = { version = "0.3", features = ["CFString"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSUserDefaults"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = "3"
+
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.34"
 
 [dev-dependencies]
 tempfile = "3.27.0"
+
+[package.metadata.deb]
+maintainer = "CHollasch <8886131+CHollasch@users.noreply.github.com>"
+section = "text"
+depends = "$auto"
+recommends = "xdg-utils"
+extended-description = "Opens markdown at once, lets you comment on any passage and edit the source. Comments are kept in a readable file beside the document."
+assets = [
+    ["target/release/margin", "usr/bin/", "755"],
+    ["../../packaging/linux/margin.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/margin-autostart.desktop", "etc/xdg/autostart/margin.desktop", "644"],
+    ["assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/margin.svg", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "LicenseRef-Proprietary"
+summary = "Fast markdown viewer with comments"
+assets = [
+    { source = "target/release/margin", dest = "/usr/bin/margin", mode = "755" },
+    { source = "../../packaging/linux/margin.desktop", dest = "/usr/share/applications/margin.desktop", mode = "644" },
+    { source = "../../packaging/linux/margin-autostart.desktop", dest = "/etc/xdg/autostart/margin.desktop", mode = "644", config = true },
+    { source = "assets/icon.svg", dest = "/usr/share/icons/hicolor/scalable/apps/margin.svg", mode = "644" },
+]

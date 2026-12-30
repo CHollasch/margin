@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { placeNotes, splitReplies, when } from '../../ui/layout.js';
+import { lines, shift, shiftPassage, splice, toPlain, toRaw } from '../../ui/source.js';
 import { codeParts, runToSource, sourceToRun } from '../../ui/document.js';
 
 test('notes never overlap, keep their order, and the active one stays put', () => {
@@ -54,4 +55,28 @@ test('times are short when recent', () => {
   assert.equal(at(2026, 10, 2, 9, 14), '2 Nov');
   assert.equal(at(2025, 10, 2, 9, 14), '2 Nov 2025');
   assert.equal(when('nonsense'), '');
+});
+
+test('splices, and what they do to offsets', () => {
+  assert.deepEqual(splice('one two three', 'one 2 three'), { at: 4, from: 7, to: 5 });
+  assert.deepEqual(splice('aaa', 'aaaa'), { at: 3, from: 3, to: 4 });
+  const change = splice('a bcd e', 'a bXXd e');
+  assert.equal(shift(6, change), 7);
+  assert.deepEqual(shiftPassage({ start: 2, end: 5 }, change), { start: 2, end: 6 });
+  assert.deepEqual(shiftPassage({ start: 2, end: 5 }, splice('a bcd e', 'a ,bcd. e')), { start: 2, end: 7 });
+  assert.deepEqual(shiftPassage({ start: 2, end: 5 }, splice('a bcd e', 'a bcd! e')), { start: 2, end: 5 }, 'text after it stays outside');
+});
+
+test('offsets convert between line endings', () => {
+  const raw = 'ab\r\nc\r\n\r\nd', plain = raw.replaceAll('\r\n', '\n');
+  for (let i = 0; i <= plain.length; i++) assert.equal(toPlain(plain, toRaw(plain, i)), i);
+  assert.equal(toRaw(plain, plain.indexOf('d')), raw.indexOf('d'));
+});
+
+test('styled source has exactly the text it was given', () => {
+  const text = '# A `b`\n\n- [ ] do **this** [now](x.md)\n10. ten\n> q\n```js\n# not a heading\n```\n**un`closed\n\t*x*\n';
+  const all = lines(text);
+  assert.equal(all.map((l) => l.parts.map((p) => p[1]).join('')).join('\n'), text);
+  assert.deepEqual(all.map((l) => l.kind), ['head', '', '', '', '', 'code', 'code', 'code', '', '', '']);
+  assert.deepEqual(all[2].parts.map((p) => p[0]), ['dim', '', 'b', '', 'f', 'dim']);
 });

@@ -21,22 +21,35 @@ pub struct Settings {
     /// Physical pixels.
     pub position: Option<(i32, i32)>,
     pub maximized: bool,
+    /// The version that last set itself up for this user, and whether it asked to be the default.
+    pub set_up: String,
+    pub offered: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { theme: ThemeChoice::System, width: 1240.0, height: 900.0, position: None, maximized: false }
+        Self { theme: ThemeChoice::System, width: 1240.0, height: 900.0, position: None, maximized: false, set_up: String::new(), offered: false }
     }
 }
 
 fn path() -> Option<PathBuf> {
-    let base = std::env::var_os("MARGIN_DATA").or_else(|| std::env::var_os("APPDATA"))?;
-    Some(PathBuf::from(base).join("Margin").join("settings.json"))
+    Some(crate::platform::settings_folder()?.join("settings.json"))
 }
 
 impl Settings {
     pub fn load() -> Self {
         path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    /// True once for each version.
+    #[cfg(unix)]
+    pub fn is_new_version(&mut self) -> bool {
+        let new = self.set_up != env!("CARGO_PKG_VERSION");
+        if new {
+            self.set_up = env!("CARGO_PKG_VERSION").into();
+            self.save();
+        }
+        new
     }
 
     /// Losing a preference is not worth interrupting anyone, so failures are ignored.

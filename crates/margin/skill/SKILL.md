@@ -5,18 +5,13 @@ description: Use when the user mentions comments, notes or feedback they left on
 
 # Margin
 
-The user reads markdown in Margin, a desktop viewer on this PC. They select text to comment on it. Comments on `plan.md` are saved beside it in `plan.md.comments`; `plan.md` itself is not changed.
+The user reads markdown in Margin, a desktop viewer on this computer. They select text to comment on it. Comments on `plan.md` are saved beside it in `plan.md.comments`. They can also edit `plan.md` there, so read it again before you change it.
 
 ## After writing a document for the user
 
 When a plan, spec, report or similar document is ready for the user to read, open it in Margin:
 
-```bash
-"$LOCALAPPDATA/Programs/Margin/margin.exe" show "docs/plan.md"          # Git Bash
-```
-```powershell
-& "$env:LOCALAPPDATA\Programs\Margin\margin.exe" show "docs\plan.md"    # PowerShell
-```
+{{show}}
 
 Then say in your reply that it is open in Margin and they can comment there. If the program is missing or the command is refused, give the file's path instead.
 

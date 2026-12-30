@@ -2,8 +2,10 @@
 
 **Status:** approved in conversation, 2026-12-29. Items marked *(call)* were settled by Claude, not the user. Built the same day.
 
+**Later the same day** the user asked for macOS and Linux, and for editing. Both were non-goals before.
+
 ## Intent
-A native Windows markdown viewer that is the default app for `.md` files. The user reads markdown
+A native markdown viewer for Windows, macOS and Linux that is the default app for `.md` files. The user reads markdown
 that Claude writes, comments on it in place, and Claude reads those comments and acts on them.
 
 ## Goals
@@ -14,10 +16,10 @@ that Claude writes, comments on it in place, and Claude reads those comments and
 - Easy to extend: new features should not require reworking the foundations.
 
 ## Non-goals (for now)
-Editing markdown, accounts, sync, macOS/Linux builds.
+Accounts, sync, formatted (WYSIWYG) editing.
 
 ## Anti-goals
-- Ever modifying the `.md` file.
+- Changing the `.md` file other than by what the user types: no reformatting, no changed line endings or encoding, and no overwriting of changes made elsewhere.
 - Ever losing a comment: not when its passage is deleted, nor when the comments file is hand-edited or malformed.
 - Running scripts or loading remote pages from a document.
 
@@ -55,3 +57,13 @@ resolve, delete. Live reload when either file changes. Light and dark, following
 
 ### Default app
 Registers per user, without admin rights. Windows 11 requires the user to confirm the default once.
+
+### Editing
+A button in the title bar swaps the document for its source, in the same column, at the same place, with the
+comments still beside it. It saves by itself *(call)*. The app merges each save with the file on disk, since
+Claude may be changing it too, and asks only if the same lines were changed. Comments follow the exact edit, so
+a passage can be completely reworded without losing its comment.
+
+### Systems
+Everything that differs is behind `platform.rs`, `instance.rs` and `install.rs`, which have one file per system
+with the same functions. The page is shared, and each system's own web engine draws it.

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Margin
+Comment=Keeps Margin ready, so that files open at once
+Exec=margin --background
+Icon=margin
+NoDisplay=true
+X-GNOME-Autostart-enabled=true

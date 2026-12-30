@@ -3,9 +3,9 @@ import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { App, sleep, until } from './driver.mjs';
+import { App, sleep, until, windows } from './driver.mjs';
 
-const app = new App(process.env.MARGIN_EXE ?? 'target/quick/margin.exe', +(process.env.PORT ?? 9333));
+const app = new App(process.env.MARGIN_EXE ?? `target/quick/margin${windows ? '.exe' : ''}`, +(process.env.PORT ?? 9333));
 const dir = join(app.data, 'docs');
 const md = join(dir, 'plan.md'), side = `${md}.comments`;
 const shots = process.env.SHOTS;
@@ -136,12 +136,90 @@ test('themes and a narrow window', async () => {
   await until('the theme', async () => (await page.eval(`document.documentElement.dataset.theme`)) !== was);
   await sleep(250);
   await shot('6-other-theme');
-  await page.call('Emulation.setDeviceMetricsOverride', { width: 700, height: 900, deviceScaleFactor: 1, mobile: false });
+  await page.width(700);
   await sleep(300);
   assert.ok(await page.eval(`document.querySelectorAll('.slot .note').length > 0`));
   await shot('7-narrow');
-  await page.call('Emulation.clearDeviceMetricsOverride');
+  await page.width(null);
   await sleep(300);
+});
+
+test('find, where the web engine has none', { skip: windows }, async () => {
+  const status = () => page.eval(`document.querySelector('#find span').textContent`);
+  await page.key('f', 'KeyF', true);
+  await page.type('new store first and fall');
+  assert.equal(await status(), '1 of 1', 'across bold text');
+  await page.key('a', 'KeyA', true);
+  await page.eval(`document.querySelector('#find input').select()`);
+  await page.type('SESSION');
+  assert.match(await status(), /^\d+ of ([2-9]|\d\d)$/);
+  const first = await status();
+  await shot('8-find');
+  await page.key('Enter', 'Enter');
+  assert.notEqual(await status(), first);
+  await page.key('Escape', 'Escape');
+  assert.equal(await page.eval(`document.getElementById('find').hidden`), true);
+});
+
+test('editing: the source appears, saves itself, and comments keep up', async () => {
+  const box = (code) => page.eval(`((area) => ${code})(document.getElementById('source'))`);
+  const caret = (after) => box(`{ const i = area.value.indexOf(${JSON.stringify(after)}) + ${after.length}; area.focus(); area.setSelectionRange(i, i); }`);
+  const onDisk = () => readFileSync(md, 'utf8');
+  const before = onDisk();
+  await page.click('#edit');
+  await until('the editor', () => page.eval(`document.body.classList.contains('editing') && document.activeElement.id === 'source'`));
+  assert.equal(await box('area.value'), before);
+  assert.equal(await page.eval(`[...document.getElementById('ink').children].map((r) => r.textContent).join('\\n')`), before);
+  assert.ok(await box(`Math.abs(area.scrollHeight - document.getElementById('ink').offsetHeight) <= 1`), 'the text and its copy wrap alike');
+  assert.equal(await page.marked(5), 'Emoji before this phrase');
+  await shot('9-editing');
+
+  await caret('Emoji before');
+  await page.type(' or after');
+  assert.equal(await page.marked(5), 'Emoji before or after this phrase', 'at once');
+  await until('the save', () => onDisk() === before.replace('Emoji before', 'Emoji before or after'));
+  await until('the comment to follow', () => file().includes('> Emoji before or after this phrase'));
+
+  // Someone else changes another part of the file between two of our keystrokes.
+  await caret('Session store');
+  await page.type(' (draft)');
+  writeFileSync(md, onDisk().replace('Include the rollback steps', 'Include the rollback steps, tested'));
+  await until('both changes', () => onDisk().includes('Session store (draft)') && onDisk().includes('steps, tested'));
+  await until('theirs in the editor', () => box(`area.value.includes('steps, tested') && area.value.includes('store (draft)')`));
+  assert.equal(await box(`area.value.slice(0, area.selectionStart)`), '# Session store (draft)', 'the caret stays');
+
+  // And now the same line.
+  await caret('Include the dashboard');
+  await page.type(' OURS');
+  writeFileSync(md, onDisk().replace('Include the dashboard', 'Include the THEIRS'));
+  await until('the question', () => page.eval(`!document.getElementById('clash').hidden`));
+  assert.ok(onDisk().includes('THEIRS') && !onDisk().includes('OURS'), 'nothing is overwritten');
+  await shot('10-clash');
+  await page.click('#mine');
+  await until('our version', () => onDisk().includes('Include the dashboard OURS'));
+  assert.ok(onDisk().includes('steps, tested'));
+
+  await page.type('!');
+  await page.click('#edit');
+  await until('the page', () => page.eval(`!document.body.classList.contains('editing') && document.getElementById('article').textContent.includes('dashboard OURS!')`));
+  assert.ok(onDisk().includes('dashboard OURS!'));
+  assert.equal(await page.eval(`document.querySelector('h1').textContent`), 'Session store (draft) rollout');
+  assert.equal(await page.marked(5), 'Emoji before or after this phrase');
+});
+
+test('editing keeps Windows line endings, and closing the window saves', async () => {
+  const other = join(dir, 'windows.md');
+  writeFileSync(other, '# One\r\n\r\nTwo\nthree\r\nfour\r\n');
+  const second = await app.open(other);
+  await second.comment('Why?', 'four');
+  await second.click('#edit');
+  await until('the editor', () => second.eval(`document.activeElement.id === 'source'`));
+  await until('the mark', async () => (await second.marked(1)) === 'four');
+  await second.eval(`(() => { const a = document.getElementById('source'); a.setSelectionRange(5, 5); })()`);
+  await second.type('!\nNew');
+  await second.click('[data-window=close]').catch(() => {});
+  await until('the save', () => readFileSync(other, 'utf8') === '# One!\r\nNew\r\n\r\nTwo\nthree\r\nfour\r\n');
+  await until('the window to close', async () => !(await app.targets()).some((t) => t.title === 'windows.md'));
 });
 
 test('links to other markdown files open here, and opening twice reuses the window', async () => {

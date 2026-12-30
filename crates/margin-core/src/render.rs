@@ -456,7 +456,8 @@ fn sanitize(html: &str) -> String {
         .add_tag_attributes("blockquote", ["class"])
         .add_tag_attributes("th", ["align"])
         .add_tag_attributes("td", ["align"])
-        .add_url_schemes(["data"])
+        // `margin` is how the page asks for pictures on macOS and Linux.
+        .add_url_schemes(["data", "margin"])
         .id_prefix(Some(ID_PREFIX))
         .attribute_filter(|tag, attribute, value| {
             let empty_title = attribute == "title" && value.is_empty();

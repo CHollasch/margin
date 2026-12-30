@@ -3,6 +3,7 @@
   "type": "module",
   "scripts": {
     "test": "node --test tests/ui/layout.test.mjs",
+    "build:window": "cargo build --profile quick -p margin --features drive",
     "test:window": "node --experimental-websocket --test tests/window/app.test.mjs"
   }
 }

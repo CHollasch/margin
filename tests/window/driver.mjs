@@ -1,8 +1,14 @@
-// Drives the real app through WebView2's debugging port, in its own instance and data folder.
-import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+// Drives the real app, in its own instance and data folder. On Windows this goes through WebView2's
+// debugging port, with real mouse and key events. WebKit has no such port, so on other systems the
+// app is built with `--features drive` and events are made inside the page (see drive.rs).
+import { execFileSync, spawn } from 'node:child_process';
+import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+
+export const windows = process.platform === 'win32', mac = process.platform === 'darwin';
+// A socket's path must be short, and the Mac's own temporary folder is not.
+const temp = windows ? tmpdir() : realpathSync('/tmp');
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -20,11 +26,12 @@ export class App {
   constructor(exe, port) {
     this.exe = exe;
     this.port = port;
-    this.data = mkdtempSync(join(tmpdir(), 'margin-test-'));
+    this.data = mkdtempSync(join(temp, 'margin-test-'));
     this.env = {
       ...process.env,
       MARGIN_INSTANCE: `test-${port}`,
       MARGIN_DATA: this.data,
+      ...(!windows && { MARGIN_DRIVE: `${port}` }),
       WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     };
   }
@@ -34,6 +41,9 @@ export class App {
   }
 
   async targets() {
+    if (!windows) {
+      try { return await (await fetch(`http://127.0.0.1:${this.port}/`)).json(); } catch { return []; }
+    }
     try {
       const list = await (await fetch(`http://127.0.0.1:${this.port}/json`)).json();
       return list.filter((t) => t.type === 'page' && t.url.startsWith('https://margin.localhost'));
@@ -44,8 +54,8 @@ export class App {
   async open(file) {
     this.run(file);
     const name = file.split(/[\\/]/).pop();
-    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name));
-    return Page.connect(target.webSocketDebuggerUrl);
+    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name && (windows || t.shown)));
+    return windows ? Page.connect(target.webSocketDebuggerUrl) : DrivenPage.connect(`http://127.0.0.1:${this.port}/${target.id}`);
   }
 
   quit() {
@@ -154,11 +164,85 @@ export class Page {
 
   /** Text covered by a comment's highlight. */
   marked(id) {
-    return this.eval(`[...document.querySelectorAll('mark[data-c="${id}"]')].map((m) => m.textContent).join('')`);
+    return this.eval(`[...document.querySelectorAll('mark[data-c="${id}"]')].filter((m) => m.offsetParent).map((m) => m.textContent).join('')`);
+  }
+
+  /** Null for the window's own width. */
+  async width(width) {
+    if (width) await this.call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    else await this.call('Emulation.clearDeviceMetricsOverride');
   }
 
   async shot(path) {
     const { data } = await this.call('Page.captureScreenshot', { format: 'png' });
     writeFileSync(path, Buffer.from(data, 'base64'));
+  }
+}
+
+class DrivenPage extends Page {
+  static async connect(url) {
+    const page = new DrivenPage();
+    page.url = url;
+    page.errors = [];
+    await page.eval(`(window.testErrors = [], addEventListener('error', (e) => testErrors.push(e.message)), addEventListener('unhandledrejection', (e) => testErrors.push(String(e.reason))), addEventListener('securitypolicyviolation', (e) => testErrors.push(e.violatedDirective + ' ' + e.blockedURI)), 1)`);
+    return page;
+  }
+
+  async eval(code) {
+    const body = `(() => { try { return JSON.stringify({ value: (${code}) ?? null }); } catch (e) { return JSON.stringify({ error: String(e) }); } })()`;
+    let result = await (await fetch(this.url, { method: 'POST', body })).text();
+    // Some systems encode the text again on the way out.
+    while (typeof result === 'string') {
+      if (!result) throw new Error(`No answer from the page to: ${code}`);
+      result = JSON.parse(result);
+    }
+    if (result.error) throw new Error(result.error);
+    if (!code.includes('testErrors')) this.errors = await this.eval('testErrors');
+    return result.value;
+  }
+
+  async click(selector) {
+    await until(selector, () => this.eval(`(() => {
+      const e = document.querySelector(${JSON.stringify(selector)});
+      if (!e || e.hidden) return false;
+      for (const type of ['mouseover', 'mousedown', 'mouseup']) e.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+      e.click();
+      return true;
+    })()`));
+  }
+
+  async select(from, to = from) {
+    await this.eval(`(() => {
+      const find = (text) => {
+        const walker = document.createTreeWalker(document.getElementById('article'), NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) {
+          const i = walker.currentNode.data.indexOf(text);
+          if (i >= 0) return [walker.currentNode, i];
+        }
+        throw new Error('not on the page: ' + text);
+      };
+      const [a, i] = find(${JSON.stringify(from)}), [b, j] = find(${JSON.stringify(to)});
+      a.parentElement.scrollIntoView({ block: 'center' });
+      getSelection().setBaseAndExtent(a, i, b, j + ${to.length});
+      document.getElementById('article').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    })()`);
+    await sleep(60);
+  }
+
+  type(text) { return this.eval(`document.execCommand('insertText', false, ${JSON.stringify(text)})`); }
+
+  key(key, code, ctrl = false) {
+    return this.eval(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', ${JSON.stringify({ key, code, [mac ? 'metaKey' : 'ctrlKey']: ctrl, bubbles: true, cancelable: true })}))`);
+  }
+
+  async width(width) {
+    if (width) this.before = await this.eval('innerWidth');
+    await fetch(`${this.url}/width`, { method: 'POST', body: String(width ?? this.before) });
+  }
+
+  /** The whole screen, because WebKit can't take a picture of its page. */
+  async shot(path) {
+    await sleep(300);
+    execFileSync(...(mac ? ['screencapture', ['-x', path]] : ['import', ['-window', 'root', path]]));
   }
 }

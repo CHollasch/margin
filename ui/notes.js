@@ -1,8 +1,10 @@
 // Comments: drawing them, writing them, and keeping them beside their passages.
 
 import { send } from './bridge.js';
-import { paintMarks, selectionToSource } from './document.js';
+import { clearMarks as unmark, paintMarks, selectionToSource } from './document.js';
 import { placeNotes, splitReplies, when } from './layout.js';
+import { current, editing as editingSource } from './surface.js';
+import { command, mac } from './system.js';
 
 const $ = (id) => document.getElementById(id);
 const scroll = $('scroll'), sheet = $('sheet'), article = $('article'), aside = $('aside');
@@ -24,7 +26,7 @@ const el = (tag, className, text) => {
   return node;
 };
 const button = (label, className, onclick) => Object.assign(el('button', className, label), { onclick, type: 'button' });
-const marksOf = (id) => article.querySelectorAll(`mark[data-c="${id}"]`);
+const marksOf = (id) => current().querySelectorAll(`mark[data-c="${id}"]`);
 const all = () => (draft ? [...comments, { ...draft, id: DRAFT, status: 'open' }] : comments);
 const busy = () => draft !== null || editing !== null;
 
@@ -56,6 +58,25 @@ export function saved(id) {
     delete texts[id];
   }
   active = id;
+}
+
+// ---- While the source is edited ----
+
+/** Whether a comment is being written. If so, its box gets the focus. */
+export const writing = () => busy() && (focusBox(), true);
+export const any = () => comments.length > 0;
+export const clearMarks = () => unmark(current());
+
+/** The text has changed. `move` gives a comment with its new offsets. */
+export function moved(move) {
+  comments = comments.map((c) => (c.state === 'lost' ? c : move(c)));
+}
+
+/** Draws the marks again, but the notes only if one lost its passage. */
+export function repaint() {
+  paintMarks(current(), all());
+  if ([...aside.children].some((n) => !marksOf(n.dataset.c).length)) draw();
+  else layout();
 }
 
 function startDraft() {
@@ -125,20 +146,28 @@ function box(id) {
   area.placeholder = 'What should change?';
   area.value = texts[id] ?? '';
   area.setAttribute('aria-label', 'Comment');
+  // Older versions of WebKit can't size a text box to its contents.
+  const grow = () => {
+    if (CSS.supports('field-sizing', 'content')) return;
+    area.style.height = 'auto';
+    area.style.height = `${area.scrollHeight + 2}px`;
+  };
   const go = button(id === DRAFT ? 'Comment' : 'Save', 'go', () => save(id));
   go.disabled = !area.value.trim();
   area.oninput = () => {
     texts[id] = area.value;
     go.disabled = !area.value.trim();
+    grow();
     layout();
   };
+  queueMicrotask(grow);
   area.onkeydown = (e) => {
-    if (e.key === 'Enter' && e.ctrlKey) save(id);
+    if (e.key === 'Enter' && command(e)) save(id);
     if (e.key === 'Escape') cancel(id);
     e.stopPropagation();
   };
   const act = el('div', 'act');
-  act.append(go, button('Cancel', 'no', () => cancel(id)), el('span', '', 'Ctrl+Enter'));
+  act.append(go, button('Cancel', 'no', () => cancel(id)), el('span', '', mac ? '⌘ Return' : 'Ctrl+Enter'));
   return [area, act];
 }
 
@@ -178,18 +207,20 @@ function note(c) {
 export function draw() {
   const focused = document.activeElement?.closest?.('.note textarea') && [document.activeElement.selectionStart, document.activeElement.selectionEnd];
   const items = all();
-  paintMarks(article, items);
+  paintMarks(current(), items);
   // A passage can vanish from view even though its text is in the file, e.g. inside a link target.
   const homeless = (c) => c.state === 'lost' || !marksOf(c.id).length;
   const beside = items.filter((c) => !homeless(c)), below = items.filter(homeless);
 
-  const before = article.getBoundingClientRect().left;
+  const before = current().getBoundingClientRect().left;
   const had = document.body.classList.contains('has-notes');
   document.body.classList.toggle('has-notes', beside.length > 0);
 
   article.querySelectorAll('.slot').forEach((s) => s.remove());
   aside.replaceChildren();
-  if (narrow.matches) {
+  if (narrow.matches && editingSource()) {
+    // Boxes between the lines would pull the source apart from the text box over it.
+  } else if (narrow.matches) {
     for (const c of [...beside].sort((a, b) => a.start - b.start)) {
       if (c.status === 'resolved' && c.id !== active) continue;
       let block = [...marksOf(c.id)].at(-1);
@@ -210,7 +241,7 @@ export function draw() {
   aside.classList.remove('settled');
   layout();
   if (had !== beside.length > 0 && !narrow.matches && !matchMedia('(prefers-reduced-motion: reduce)').matches && article.dataset.shown) {
-    const shift = before - article.getBoundingClientRect().left;
+    const shift = before - current().getBoundingClientRect().left;
     sheet.animate([{ transform: `translateX(${shift}px)` }, { transform: 'none' }], { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
   void aside.offsetHeight;
@@ -225,7 +256,7 @@ export function draw() {
 export function layout() {
   const on = busy() ? active : hovered ?? active;
   document.querySelectorAll('.note').forEach((n) => n.classList.toggle('on', n.dataset.c === String(on)));
-  article.querySelectorAll('mark').forEach((m) => m.classList.toggle('on', m.dataset.c === String(on)));
+  current().querySelectorAll('mark').forEach((m) => m.classList.toggle('on', m.dataset.c === String(on)));
   lead.classList.remove('show');
   if (narrow.matches || !aside.children.length) return;
 
@@ -242,7 +273,7 @@ export function layout() {
 
   const item = items.find((i) => i.id === String(on));
   if (!item) return;
-  const s = sheet.getBoundingClientRect(), a = article.getBoundingClientRect();
+  const s = sheet.getBoundingClientRect(), a = current().getBoundingClientRect();
   const y1 = item.line.bottom - s.top + 1, y2 = top - s.top + tops.get(item.id) + item.offset + 11;
   const x2 = aside.getBoundingClientRect().left - s.left - 14, bend = Math.min(a.right - s.left + 18, x2 - 20);
   lead.firstElementChild.setAttribute('d', `M${item.line.left - s.left} ${y1}H${bend}L${x2 - 6} ${y2}H${x2}`);
@@ -290,7 +321,7 @@ export function listen() {
   count.onclick = next;
 
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && e.altKey && e.code === 'KeyM') {
+    if (command(e) && e.altKey && e.code === 'KeyM') {
       e.preventDefault();
       startDraft();
     } else if (e.key === 'Escape') {
@@ -317,11 +348,13 @@ export function listen() {
 
   narrow.addEventListener('change', draw);
   // Images, fonts and resizing all move passages.
-  new ResizeObserver(() => {
+  const resized = new ResizeObserver(() => {
     aside.classList.remove('settled');
     layout();
     void aside.offsetHeight;
     aside.classList.add('settled');
-  }).observe(article);
+  });
+  resized.observe(article);
+  resized.observe($('ink'));
   article.addEventListener('toggle', layout, true);
 }
