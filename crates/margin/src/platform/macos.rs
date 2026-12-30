@@ -36,7 +36,7 @@ pub fn frame(window: WindowBuilder) -> WindowBuilder {
         .with_titlebar_transparent(true)
         .with_title_hidden(true)
         .with_fullsize_content_view(true)
-        .with_traffic_light_inset(LogicalPosition::new(14.0, 20.0))
+        .with_traffic_light_inset(LogicalPosition::new(18.0, 24.0))
         .with_automatic_window_tabbing(false)
 }
 
