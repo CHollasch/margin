@@ -3,6 +3,7 @@
 use crate::instance::{self, Message};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::time::Duration;
 use windows::core::{Interface, HSTRING};
 use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
@@ -46,7 +47,13 @@ pub fn install() -> io::Result<()> {
     register(&RegKey::predef(HKEY_CURRENT_USER), &exe)?;
     create_shortcut(&exe, &shortcut()?).map_err(|e| io::Error::other(e.message()))?;
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    std::process::Command::new(&exe).arg("--background").spawn()?;
+    // Detached from our output, or a script that runs the installer would wait for Margin to quit.
+    std::process::Command::new(&exe)
+        .arg("--background")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
     if std::env::args().all(|a| a != "--quiet") {
         // Windows only lets the user choose a default app, so take them to the right page.
         open::that_detached("ms-settings:defaultapps?registeredAppUser=Margin")?;
