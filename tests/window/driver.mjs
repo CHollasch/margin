@@ -53,8 +53,10 @@ export class App {
   /** Opens a file and connects to the page showing it. */
   async open(file) {
     this.run(file);
+    // The very first start on a new computer can take many seconds, while the web engine sets itself up.
     const name = file.split(/[\\/]/).pop();
-    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name && (windows || t.shown)));
+    const target = await until(`a window for ${name}`, async () => (await this.targets()).find((t) => t.title === name && (windows || t.shown)), this.opened ? 6000 : 45000);
+    this.opened = true;
     return windows ? Page.connect(target.webSocketDebuggerUrl) : DrivenPage.connect(`http://127.0.0.1:${this.port}/${target.id}`);
   }
 

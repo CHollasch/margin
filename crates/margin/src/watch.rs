@@ -85,26 +85,32 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let mut watcher = Watcher::new(move |p| tx.send(p).unwrap());
         watcher.add(dir.path());
-        let count = || {
-            let mut n = 0;
-            while let Ok(p) = rx.recv_timeout(Duration::from_millis(400)) {
-                n += (p == file) as usize;
+        // Watching starts a moment later on macOS. The app looks at the file again to cover that.
+        std::thread::sleep(Duration::from_millis(500));
+        while rx.try_recv().is_ok() {}
+        let reported = || {
+            let mut wait = Duration::from_secs(5);
+            let mut seen = Vec::new();
+            while let Ok(p) = rx.recv_timeout(wait) {
+                seen.push(p);
+                wait = Duration::from_millis(400);
             }
-            n
+            println!("{seen:?}");
+            seen.iter().filter(|p| **p == file).count()
         };
         std::fs::write(&file, "two").unwrap();
-        assert_eq!(count(), 1, "in place");
+        assert_eq!(reported(), 1, "in place");
 
         let temp = dir.path().join("plan.tmp");
         std::fs::write(&temp, "three").unwrap();
         std::fs::remove_file(&file).unwrap();
         std::fs::rename(&temp, &file).unwrap();
-        assert_eq!(count(), 1, "replaced");
+        assert_eq!(reported(), 1, "replaced");
 
         for i in 0..10 {
             std::fs::write(&file, format!("{i}")).unwrap();
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_eq!(count(), 1, "burst");
+        assert_eq!(reported(), 1, "burst");
     }
 }

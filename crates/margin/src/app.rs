@@ -315,6 +315,11 @@ impl App {
         if ready {
             self.send_document(id);
         }
+        // The files may have changed between being read and being watched.
+        let doc = &self.views[&id].1;
+        for path in [doc.path.clone(), doc.store.path().to_path_buf()] {
+            self.later(Duration::from_millis(600), UserEvent::Changed(path));
+        }
         self.later(Duration::from_secs(4), UserEvent::Overdue(id));
     }
 
