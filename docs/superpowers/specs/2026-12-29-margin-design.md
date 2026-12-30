@@ -1,6 +1,6 @@
 # Margin: design
 
-**Status:** approved in conversation, 2026-12-29. Items marked *(call)* were settled by Claude, not the user.
+**Status:** approved in conversation, 2026-12-29. Items marked *(call)* were settled by Claude, not the user. Built the same day.
 
 ## Intent
 A native Windows markdown viewer that is the default app for `.md` files. The user reads markdown

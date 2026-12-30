@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Margin</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="main.js"></script>
+</head>
+<body>
+<header class="bar">
+  <span class="name" id="name"></span><span class="path" id="folder"></span><span class="missing" id="missing" hidden>File not found. Showing the last version.</span>
+  <span class="gap"></span>
+  <button id="count" class="count" title="Go to the next open comment" hidden></button>
+  <button id="theme" class="icon" aria-label="Switch between light and dark" title="Light or dark"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 1 0 12z" fill="currentColor"/></svg></button>
+  <button class="icon win" data-window="minimize" aria-label="Minimize"><svg viewBox="0 0 10 10"><path d="M0 5h10"/></svg></button>
+  <button class="icon win" data-window="maximize" aria-label="Maximize"><svg viewBox="0 0 10 10" class="is-normal"><rect x=".5" y=".5" width="9" height="9"/></svg><svg viewBox="0 0 10 10" class="is-max"><path d="M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2"/></svg></button>
+  <button class="icon win close" data-window="close" aria-label="Close"><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10"/></svg></button>
+</header>
+<main id="scroll" tabindex="-1">
+  <div class="sheet" id="sheet">
+    <article id="article"></article>
+    <aside id="aside" aria-label="Comments"></aside>
+    <section id="lost" class="lost" hidden></section>
+    <svg id="lead" aria-hidden="true"><path/><circle r="2.5"/></svg>
+    <button id="pop" hidden>Comment</button>
+  </div>
+</main>
+<div id="toast" class="toast" role="status" hidden><span></span><button></button></div>
+<div class="edges"><i data-edge="n"></i><i data-edge="s"></i><i data-edge="e"></i><i data-edge="w"></i><i data-edge="ne"></i><i data-edge="nw"></i><i data-edge="se"></i><i data-edge="sw"></i></div>
+</body>
+</html>
