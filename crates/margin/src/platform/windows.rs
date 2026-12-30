@@ -1,13 +1,16 @@
 use super::own_folder;
+use crate::window::Area;
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use tao::event_loop::EventLoopWindowTarget;
-use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows};
+use tao::monitor::MonitorHandle;
+use tao::platform::windows::{IconExtWindows, MonitorHandleExtWindows, WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::{Icon, Theme, Window, WindowBuilder};
 use webview2_com::ProcessFailedEventHandler;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, HMONITOR, MONITORINFO};
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 pub fn settings_folder() -> Option<PathBuf> {
@@ -31,6 +34,16 @@ pub fn system_theme() -> Theme {
 /// The page draws the title bar.
 pub fn frame(window: WindowBuilder) -> WindowBuilder {
     window.with_decorations(false).with_undecorated_shadow(true).with_window_icon(Icon::from_resource(1, None).ok())
+}
+
+/// The monitor without the taskbar.
+pub fn work_area(monitor: &MonitorHandle) -> Area {
+    let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+    if unsafe { GetMonitorInfoW(HMONITOR(monitor.hmonitor() as *mut _), &mut info) }.as_bool() {
+        let r = info.rcWork;
+        return Area { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top };
+    }
+    super::whole(monitor)
 }
 
 pub fn attach(webview: WebViewBuilder, window: &Window, crashed: impl Fn() + 'static) -> wry::Result<WebView> {

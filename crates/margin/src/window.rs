@@ -6,12 +6,35 @@ use crate::platform;
 use crate::protocol::{self, Folders};
 use crate::settings::Settings;
 use std::path::Path;
-use tao::dpi::{LogicalSize, PhysicalPosition};
+use tao::dpi::{LogicalSize, PhysicalPosition, PhysicalSize};
 use tao::event_loop::{EventLoopProxy, EventLoopWindowTarget};
+use tao::monitor::MonitorHandle;
 use tao::window::{ResizeDirection, Theme, Window, WindowBuilder};
 use wry::{DragDropEvent, NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
 pub const MARKDOWN: [&str; 4] = ["md", "markdown", "mdown", "mkd"];
+
+/// Part of the desktop, in physical pixels.
+#[derive(Debug, PartialEq)]
+pub struct Area {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Area {
+    /// Moved, and shrunk if it must be, to lie inside another.
+    fn within(&self, other: &Area) -> Area {
+        let (width, height) = (self.width.min(other.width), self.height.min(other.height));
+        Area {
+            x: self.x.clamp(other.x, other.x + other.width - width),
+            y: self.y.clamp(other.y, other.y + other.height - height),
+            width,
+            height,
+        }
+    }
+}
 
 pub struct View {
     // Dropped before the window it lives in.
@@ -107,36 +130,37 @@ impl View {
         self.send(&AppEvent::Theme { theme: theme_name(theme) });
     }
 
-    /// Puts a hidden window where the last one was, nudged aside if a window is already there.
+    /// Puts a hidden window where the last one was, nudged aside if a window is already there, and
+    /// always wholly on a screen: the title bar has the only close button.
     pub fn place(&self, settings: &Settings, taken: &[PhysicalPosition<i32>]) {
-        self.window.set_inner_size(LogicalSize::new(settings.width, settings.height));
-        let Some((mut x, mut y)) = settings.position else {
-            if let Some(monitor) = self.window.primary_monitor() {
-                let screen = monitor.size();
-                // Not asked of the window, which on Linux has yet to take the size it was just given.
-                let size = LogicalSize::new(settings.width, settings.height).to_physical::<u32>(monitor.scale_factor());
-                let step = 32 * taken.len() as i32;
-                let centre = |a: u32, b: u32| (a as i32 - b as i32).max(0) / 2 + step;
-                let origin = monitor.position();
-                self.window.set_outer_position(PhysicalPosition::new(
-                    origin.x + centre(screen.width, size.width),
-                    origin.y + centre(screen.height, size.height),
-                ));
-            }
-            return;
+        let wanted = LogicalSize::new(settings.width, settings.height);
+        let monitors: Vec<_> = self.window.available_monitors().collect();
+        // The monitor it was on may be gone.
+        let remembered = settings.position.and_then(|(x, y)| {
+            let holds = |m: &&MonitorHandle| {
+                let (o, s) = (m.position(), m.size());
+                x + 100 >= o.x && x + 100 < o.x + s.width as i32 && y >= o.y && y + 60 < o.y + s.height as i32
+            };
+            Some(((x, y), monitors.iter().find(holds)?.clone()))
+        });
+        let (position, monitor) = match remembered {
+            Some((position, monitor)) => (Some(position), monitor),
+            None => match self.window.primary_monitor().or_else(|| monitors.first().cloned()) {
+                Some(monitor) => (None, monitor),
+                None => return self.window.set_inner_size(wanted),
+            },
         };
+        let scale = monitor.scale_factor();
+        let size = wanted.to_physical::<i32>(scale);
+        let area = platform::work_area(&monitor);
+        let (mut x, mut y) = position.unwrap_or((area.x + (area.width - size.width) / 2, area.y + (area.height - size.height) / 2));
         while taken.iter().any(|p| (p.x - x).abs() < 16 && (p.y - y).abs() < 16) {
             x += 32;
             y += 32;
         }
-        // The monitor it was on may be gone.
-        let visible = self.window.available_monitors().any(|m| {
-            let (o, s) = (m.position(), m.size());
-            x + 100 >= o.x && x + 100 < o.x + s.width as i32 && y >= o.y && y + 60 < o.y + s.height as i32
-        });
-        if visible {
-            self.window.set_outer_position(PhysicalPosition::new(x, y));
-        }
+        let place = Area { x, y, width: size.width, height: size.height }.within(&area);
+        self.window.set_inner_size(PhysicalSize::new(place.width, place.height).to_logical::<f64>(scale));
+        self.window.set_outer_position(PhysicalPosition::new(place.x, place.y));
         if settings.maximized {
             self.window.set_maximized(true);
         }
@@ -198,4 +222,20 @@ impl Drop for View {
 
 pub fn is_markdown(path: &Path) -> bool {
     path.extension().is_some_and(|e| MARKDOWN.iter().any(|m| e.eq_ignore_ascii_case(m)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_are_kept_on_the_screen() {
+        let area = |x, y, width, height| Area { x, y, width, height };
+        let laptop = area(0, 0, 1366, 720);
+        assert_eq!(area(63, -90, 1240, 900).within(&laptop), area(63, 0, 1240, 720), "too tall");
+        assert_eq!(area(900, 400, 800, 600).within(&laptop), area(566, 120, 800, 600), "over the edge");
+        assert_eq!(area(100, 50, 800, 600).within(&laptop), area(100, 50, 800, 600), "fits");
+        let left = area(-1920, 40, 1920, 1040);
+        assert_eq!(area(-2000, 0, 2500, 2000).within(&left), left, "bigger than a screen on the left");
+    }
 }

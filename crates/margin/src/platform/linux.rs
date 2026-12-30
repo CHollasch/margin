@@ -1,4 +1,5 @@
 use super::own_folder;
+use crate::window::Area;
 use gtk::gio::prelude::*;
 use gtk::glib::MainContext;
 use gtk::prelude::*;
@@ -8,7 +9,8 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use tao::event_loop::EventLoopWindowTarget;
-use tao::platform::unix::WindowExtUnix;
+use tao::monitor::MonitorHandle;
+use tao::platform::unix::{MonitorHandleExtUnix, WindowExtUnix};
 use tao::window::{Theme, Window, WindowBuilder};
 use webkit2gtk::WebViewExt;
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
@@ -54,6 +56,16 @@ pub fn system_theme() -> Theme {
 pub fn frame(window: WindowBuilder) -> WindowBuilder {
     gtk::Window::set_default_icon_name("margin");
     window.with_decorations(false)
+}
+
+/// The monitor without panels and docks.
+pub fn work_area(monitor: &MonitorHandle) -> Area {
+    let (r, scale) = (monitor.gdk_monitor().workarea(), monitor.gdk_monitor().scale_factor());
+    // Some desktops don't say.
+    if r.width() <= 0 || r.height() <= 0 {
+        return super::whole(monitor);
+    }
+    Area { x: r.x() * scale, y: r.y() * scale, width: r.width() * scale, height: r.height() * scale }
 }
 
 pub fn attach(webview: WebViewBuilder, window: &Window, crashed: impl Fn() + 'static) -> wry::Result<WebView> {

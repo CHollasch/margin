@@ -23,6 +23,8 @@ test('the document is shown, with its picture', async () => {
   assert.equal(await page.eval(`document.querySelector('h1').textContent`), 'Session store rollout');
   await until('the image', () => page.eval(`document.querySelector('article img').naturalWidth === 680`));
   assert.equal(await page.eval(`document.body.classList.contains('has-notes')`), false);
+  const fits = await page.eval(`innerWidth <= screen.availWidth && innerHeight <= screen.availHeight`);
+  assert.ok(fits, 'the window is no larger than the screen');
   await shot('1-plain');
 });
 

@@ -30,17 +30,25 @@ pub fn system_theme() -> Theme {
     if style.is_some_and(|s| s.to_string() == "Dark") { Theme::Dark } else { Theme::Light }
 }
 
+/// Centres the window's own buttons in the page's title bar. Set on both the window, which restores it
+/// after a change of title, and the page, which covers the window.
+const BUTTONS: LogicalPosition<f64> = LogicalPosition::new(14.0, 22.0);
+
+/// macOS keeps windows clear of the menu bar and Dock itself.
+pub use super::whole as work_area;
+
 /// The page draws the title bar, but the window keeps its own buttons.
 pub fn frame(window: WindowBuilder) -> WindowBuilder {
     window
         .with_titlebar_transparent(true)
         .with_title_hidden(true)
         .with_fullsize_content_view(true)
-        .with_traffic_light_inset(LogicalPosition::new(18.0, 24.0))
+        .with_traffic_light_inset(BUTTONS)
         .with_automatic_window_tabbing(false)
 }
 
 pub fn attach(webview: WebViewBuilder, window: &Window, crashed: impl Fn() + 'static) -> wry::Result<WebView> {
+    let webview = WebViewBuilderExtDarwin::with_traffic_light_inset(webview, BUTTONS);
     webview.with_on_web_content_process_terminate_handler(crashed).with_allow_link_preview(false).build(window)
 }
 
