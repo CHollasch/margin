@@ -17,7 +17,7 @@ wait_for() { # what, command...
 }
 
 linux() {
-  command -v xdotool >/dev/null || sudo apt-get install -y -qq xdotool >/dev/null
+  command -v xdotool >/dev/null || sudo apt-get install -y -qq xdotool libglib2.0-bin shared-mime-info >/dev/null
   desktop-file-validate packaging/linux/*.desktop
   sudo apt-get install -y -qq ./target/packages/*.deb >/dev/null
   export DISPLAY=:98
@@ -28,10 +28,11 @@ linux() {
   [ "$(xdg-mime query default text/markdown)" = margin.desktop ] || fail "being the default"
   grep -q '"/usr/bin/margin" show' ~/.claude/skills/margin/SKILL.md || fail "the skill"
   # What a file manager does: look up the default for the file's type, and run it.
-  [ "$(xdg-mime query filetype "$file")" = text/markdown ] || fail "the file's type"
-  timeout 20 xdg-open "$file"
+  gio info -a standard::content-type "$file" | grep -q text/markdown || fail "the file's type"
+  timeout 20 gio open "$file"
   wait_for "a window, from the default app" window
   import -window root "$shots/installed.png"
+  ! xdotool search --onlyvisible --name "^Margin$" || fail "not asking what is already settled"
   [ "$(pgrep -xc margin)" = 1 ] || fail "one process"
   margin --quit; sleep 1; ! pgrep -x margin || fail "quitting"
   timeout 10 margin show "$file"
@@ -39,7 +40,7 @@ linux() {
   margin uninstall
   [ ! -e ~/.claude/skills/margin ] || fail "removing the skill"
   sudo apt-get remove -y -qq margin >/dev/null
-  ! command -v margin || fail "removal"
+  [ ! -e /usr/bin/margin ] || fail "removal"
 }
 
 macos() {

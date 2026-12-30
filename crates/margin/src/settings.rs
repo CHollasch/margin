@@ -52,6 +52,15 @@ impl Settings {
         new
     }
 
+    /// Remembers that this version was set up by hand, or forgets that any was.
+    #[cfg(unix)]
+    pub fn note_set_up(done: bool) {
+        let mut settings = Self::load();
+        settings.set_up = if done { env!("CARGO_PKG_VERSION").into() } else { String::new() };
+        settings.offered = done;
+        settings.save();
+    }
+
     /// Losing a preference is not worth interrupting anyone, so failures are ignored.
     pub fn save(&self) {
         if let (Some(path), Ok(json)) = (path(), serde_json::to_vec_pretty(self)) {

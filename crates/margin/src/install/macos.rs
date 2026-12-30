@@ -58,6 +58,7 @@ fn set_up(bundle: &Path) -> io::Result<()> {
 pub fn install() -> io::Result<()> {
     let bundle = bundle().ok_or_else(|| io::Error::other("Build Margin.app with packaging/macos/build.sh, put it in Applications, and run this from there."))?;
     set_up(&bundle)?;
+    Settings::note_set_up(true);
     Command::new("/usr/bin/open").args(["-g", "-j", "-a"]).arg(&bundle).args(["--args", "--background"]).status()?;
     make_default()
 }
@@ -82,8 +83,11 @@ pub fn first_run(settings: &mut Settings) -> bool {
 }
 
 pub fn uninstall() -> io::Result<()> {
-    instance::send(&Message::Quit);
+    if instance::send(&Message::Quit) {
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
     remove_skill();
+    Settings::note_set_up(false);
     match std::fs::remove_file(agent()?) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}

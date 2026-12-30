@@ -80,7 +80,7 @@ and mark them resolved. Edit it in `crates/margin/skill/SKILL.md`, then build an
 
 | | |
 |---|---|
-| `crates/margin-core` | Markdown to HTML with source positions, the comments format, finding passages again. No UI or Windows code. |
+| `crates/margin-core` | Markdown to HTML with source positions, the comments format, finding passages again. No UI or system code. |
 | `crates/margin` | Windows, single instance, file watching, install. `platform`, `instance` and `install` have a file for each system |
 | `ui` | The page: plain HTML, CSS and JavaScript, built into the program |
 | `packaging` | Installers for macOS and Linux |

@@ -81,6 +81,7 @@ pub fn install() -> io::Result<()> {
         quietly("update-desktop-database", &[to.launcher.parent().unwrap().as_os_str()]);
     }
     add_skill(&show_command(&exe))?;
+    Settings::note_set_up(true);
     make_default()?;
     if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
         start_detached(&exe, "--background".as_ref())?;
@@ -114,6 +115,7 @@ pub fn uninstall() -> io::Result<()> {
         std::thread::sleep(Duration::from_millis(300));
     }
     remove_skill();
+    Settings::note_set_up(false);
     let current = std::env::current_exe()?;
     if packaged(&current) {
         println!("Remove the margin package to finish.");
